@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <deque>
 #include <limits>
 
 namespace hybriddisplay::rendering {
@@ -106,7 +107,15 @@ float shadowAmount(const math::Vec3& viewPosition, const math::Vec3& viewNormal,
 
 }
 
-void clipPolygon(std::array<geometry::Vertex, 8>& polygon, size_t& count, const math::Vec3& planeNormal, float planeOffset)
+void clipPolygon(
+    std::array<geometry::Vertex, 8>& polygon,
+    size_t& count,
+    const math::Vec3& planeNormal,
+    float planeOffset,
+    std::deque<math::Vec3>& positions,
+    std::deque<math::Vec3>& normals,
+    std::deque<math::Vec3>& texcoords
+)
 {
     if (count == 0) {
         return;
@@ -115,11 +124,11 @@ void clipPolygon(std::array<geometry::Vertex, 8>& polygon, size_t& count, const 
     std::array<geometry::Vertex, 8> clippedPolygon{};
     size_t clippedCount = 0;
     size_t previousIndex = count - 1;
-    float previousValue = polygon[previousIndex].position.dot(planeNormal) + planeOffset;
+    float previousValue = polygon[previousIndex].position->dot(planeNormal) + planeOffset;
     bool previousInside = previousValue >= 0.0f;
 
     for (size_t currentIndex = 0; currentIndex < count; ++currentIndex) {
-        const float currentValue = polygon[currentIndex].position.dot(planeNormal) + planeOffset;
+        const float currentValue = polygon[currentIndex].position->dot(planeNormal) + planeOffset;
         const bool currentInside = currentValue >= 0.0f;
 
         if (previousInside != currentInside) {
@@ -127,10 +136,11 @@ void clipPolygon(std::array<geometry::Vertex, 8>& polygon, size_t& count, const 
             if (t > 0.0f && t < 1.0f) {
                 const geometry::Vertex& start = polygon[previousIndex];
                 const geometry::Vertex& end = polygon[currentIndex];
+                positions.push_back(*start.position + (*end.position - *start.position) * t);
+                normals.push_back(*start.normal + (*end.normal - *start.normal) * t);
+                texcoords.push_back(*start.uv + (*end.uv - *start.uv) * t);
                 clippedPolygon[clippedCount++] = {
-                    start.position + (end.position - start.position) * t,
-                    start.normal + (end.normal - start.normal) * t,
-                    start.uv + (end.uv - start.uv) * t
+                    &positions.back(), &normals.back(), &texcoords.back()
                 };
             }
         }
@@ -160,9 +170,10 @@ void Renderer::drawTriangle(
     }
     
     std::array<geometry::Vertex, 8> polygon{};
-    polygon[0] = *tri.v0;
-    polygon[1] = *tri.v1;
-    polygon[2] = *tri.v2;
+    polygon[0] = tri.v0;
+    polygon[1] = tri.v1;
+    polygon[2] = tri.v2;
+    std::deque<math::Vec3> clippedPositions, clippedNormals, clippedTexcoords;
     size_t count = 3;
     const float nearPlane = camera.getNearPlane();
     const float inverseFocalLength = 1.0f / camera.getFocalLength();
@@ -207,17 +218,17 @@ void Renderer::drawTriangle(
         return;
     }
 
-    clipPolygon(polygon, count, math::Vec3(0.0f, 0.0f, -1.0f), -nearPlane);
-    clipPolygon(polygon, count, math::Vec3(1.0f, 0.0f, -horizontalClip), 0.0f);
-    clipPolygon(polygon, count, math::Vec3(-1.0f, 0.0f, -horizontalClip), 0.0f);
-    clipPolygon(polygon, count, math::Vec3(0.0f, 1.0f, -inverseFocalLength), 0.0f);
-    clipPolygon(polygon, count, math::Vec3(0.0f, -1.0f, -inverseFocalLength), 0.0f);
+    clipPolygon(polygon, count, math::Vec3(0.0f, 0.0f, -1.0f), -nearPlane, clippedPositions, clippedNormals, clippedTexcoords);
+    clipPolygon(polygon, count, math::Vec3(1.0f, 0.0f, -horizontalClip), 0.0f, clippedPositions, clippedNormals, clippedTexcoords);
+    clipPolygon(polygon, count, math::Vec3(-1.0f, 0.0f, -horizontalClip), 0.0f, clippedPositions, clippedNormals, clippedTexcoords);
+    clipPolygon(polygon, count, math::Vec3(0.0f, 1.0f, -inverseFocalLength), 0.0f, clippedPositions, clippedNormals, clippedTexcoords);
+    clipPolygon(polygon, count, math::Vec3(0.0f, -1.0f, -inverseFocalLength), 0.0f, clippedPositions, clippedNormals, clippedTexcoords);
 
     if (count < 3) return;
 
     std::array<math::Vec3, 8> screen;
     for (size_t i = 0; i < count; ++i) {
-        screen[i] = camera.projectView(polygon[i].position, width, height);
+        screen[i] = camera.projectView(*polygon[i].position, width, height);
         screen[i].x += aspectLeft;
         screen[i].y += aspectTop;
     }
@@ -261,20 +272,22 @@ void Renderer::drawTriangle(
                 float w = 1.0f - u - v;
 
                 if (u >= 0.0f && v >= 0.0f && w >= 0.0f) {
-                    
+                    const math::Vec3& positionA = *polygon[a].position;
+                    const math::Vec3& positionB = *polygon[b].position;
+                    const math::Vec3& positionC = *polygon[c].position;
                     const float reciprocalDepth =
-                        u / -polygon[a].position.z +
-                        v / -polygon[b].position.z +
-                        w / -polygon[c].position.z;
+                        u / -positionA.z +
+                        v / -positionB.z +
+                        w / -positionC.z;
                     const float depth = 1.0f / reciprocalDepth;
                     uint32_t index = i * viewport.resolution().width + j;
 
                     if (depth < viewport.zbuffer()->at(index)) {
                         
                         const math::Vec3 texcoord = (
-                            polygon[a].uv * (u / -polygon[a].position.z) +
-                            polygon[b].uv * (v / -polygon[b].position.z) +
-                            polygon[c].uv * (w / -polygon[c].position.z)
+                            *polygon[a].uv * (u / -positionA.z) +
+                            *polygon[b].uv * (v / -positionB.z) +
+                            *polygon[c].uv * (w / -positionC.z)
                         ) / reciprocalDepth;
                         graphics::Colour colour = mat->sampleTexture(texcoord.x, texcoord.y);
                         if(colour.a == 0) continue; // skip transparent pixels
@@ -282,21 +295,20 @@ void Renderer::drawTriangle(
                         viewport.zbuffer()->at(index) = depth;
                         
                         const math::Vec3 pixelPosition = (
-                            polygon[a].position * (u / -polygon[a].position.z) +
-                            polygon[b].position * (v / -polygon[b].position.z) +
-                            polygon[c].position * (w / -polygon[c].position.z)
+                            positionA * (u / -positionA.z) +
+                            positionB * (v / -positionB.z) +
+                            positionC * (w / -positionC.z)
                         ) / reciprocalDepth;
 
                         
                         const math::Vec3 pixelNormal = (
-                            polygon[a].normal * (u / -polygon[a].position.z) +
-                            polygon[b].normal * (v / -polygon[b].position.z) +
-                            polygon[c].normal * (w / -polygon[c].position.z)
+                            *polygon[a].normal * (u / -positionA.z) +
+                            *polygon[b].normal * (v / -positionB.z) +
+                            *polygon[c].normal * (w / -positionC.z)
                         ).normalize();
 
                         const math::Vec3 toCamera = (pixelPosition * -1.0f).normalize();
 
-                        //math::Vec3 toCamera = ((tri.v0->position + tri.v1->position + tri.v2->position) / -3.0f).normalize(); // use for triangle normal shading
                         float lighting = std::max(0.0f,(pixelNormal.dot(toCamera) * 0.5f) + 0.5f);
                         if (shadowCamera != nullptr && shadowDepth != nullptr) {
                             float shadow = 0;
@@ -350,12 +362,10 @@ void Renderer::rasterize(std::vector<display::Viewport>& viewports, const Camera
         const uint32_t vertexCount = mesh.getNumVertices();
         // const uint32_t faceCount = mesh.getNumFaces();
 
-        std::vector<geometry::Vertex> viewVertices;
-        
-        viewVertices.resize(vertexCount);
+        std::vector<math::Vec3> positions(vertexCount), normals(vertexCount), texcoords(vertexCount);
         uint8_t numThreads = pool->getNumThreads();
         if (numThreads == 0 || vertexCount < 256) {
-            transformBatchVertex(viewVertices, {0, vertexCount}, mesh, cameraTransform, modelTransform);
+            transformBatchVertex(positions, normals, texcoords, {0, vertexCount}, mesh, cameraTransform, modelTransform);
         } else {
             const uint32_t workerCount = std::min<uint32_t>(numThreads, vertexCount);
             const uint32_t chunkSize = (vertexCount + workerCount - 1) / workerCount;
@@ -366,7 +376,7 @@ void Renderer::rasterize(std::vector<display::Viewport>& viewports, const Camera
 
                 pool->add([&, start, end]() {
                     transformBatchVertex(
-                        viewVertices,
+                        positions, normals, texcoords,
                         {start, end},
                         mesh, cameraTransform, modelTransform);
                 });
@@ -380,21 +390,21 @@ void Renderer::rasterize(std::vector<display::Viewport>& viewports, const Camera
             const uint32_t i1 = mesh.getIndice(i * 3 + 1);
             const uint32_t i2 = mesh.getIndice(i * 3 + 2);
 
-            const geometry::Vertex& a = viewVertices[i0];
-            const geometry::Vertex& b = viewVertices[i1];
-            const geometry::Vertex& c = viewVertices[i2];
+            const math::Vec3& a = positions[i0];
+            const math::Vec3& b = positions[i1];
+            const math::Vec3& c = positions[i2];
 
-            const float depthA = -a.position.z;
-            const float depthB = -b.position.z;
-            const float depthC = -c.position.z;
+            const float depthA = -a.z;
+            const float depthB = -b.z;
+            const float depthC = -c.z;
             const bool allInFront =
                 depthA >= nearPlane && depthB >= nearPlane && depthC >= nearPlane;
 
             if (!allInFront && depthA < nearPlane && depthB < nearPlane && depthC < nearPlane)
                 continue;
             
-            math::Vec3 normal = (b.position - a.position).cross(c.position - a.position);
-            math::Vec3 toCamera = (a.position + b.position + c.position) / -3.0f;
+            math::Vec3 normal = (b - a).cross(c - a);
+            math::Vec3 toCamera = (a + b + c) / -3.0f;
             
             switch(cullingStyle) {
                 case none:
@@ -414,7 +424,12 @@ void Renderer::rasterize(std::vector<display::Viewport>& viewports, const Camera
             
 
             graphics::Material* mat = mesh.getMaterial(i);
-            geometry::Triangle tri = {&a,&b,&c,mat};
+            geometry::Triangle tri = {
+                {&a, &normals[i0], &texcoords[i0]},
+                {&b, &normals[i1], &texcoords[i1]},
+                {&c, &normals[i2], &texcoords[i2]},
+                mat
+            };
             
             drawTriangle(viewport, tri, camera, shadowCamera, shadowDepth);
         }};

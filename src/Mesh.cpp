@@ -5,23 +5,57 @@
 #include <stdexcept>
 #include <unordered_map>
 #include <cstdlib>
-#include <iostream>
 #include <cmath>
 #include <functional>
+#include <limits>
+#include <utility>
 
 namespace hybriddisplay::geometry {
 
 math::Vec3 Triangle::getNormal() const {
-    const math::Vec3 p0 = v0->position;
-    const math::Vec3 p1 = v1->position;
-    const math::Vec3 p2 = v2->position;
+    const math::Vec3 p0 = *v0.position;
+    const math::Vec3 p1 = *v1.position;
+    const math::Vec3 p2 = *v2.position;
     
     math::Vec3 normal = (p0 - p1).cross(p0 - p2).normalize();
     return normal;
 }
 
-Mesh::Mesh() {
+Mesh::Mesh(const Mesh& other)
+    : positions(other.positions),
+      normals(other.normals),
+      texcoords(other.texcoords),
+      materialIndices(other.materialIndices),
+      materials(other.materials),
+      ownedMaterials(other.ownedMaterials) {
+    const auto copyVertex = [&](const Vertex& vertex) {
+        const size_t positionIndex = static_cast<size_t>(vertex.position - other.positions.data());
+        const size_t normalIndex = static_cast<size_t>(vertex.normal - other.normals.data());
+        const size_t texcoordIndex = static_cast<size_t>(vertex.uv - other.texcoords.data());
+        return Vertex{
+            &positions[positionIndex],
+            &normals[normalIndex],
+            &texcoords[texcoordIndex]
+        };
+    };
 
+    triangles.reserve(other.triangles.size());
+    for (const Triangle& triangle : other.triangles) {
+        triangles.push_back({
+            copyVertex(triangle.v0),
+            copyVertex(triangle.v1),
+            copyVertex(triangle.v2),
+            triangle.material
+        });
+    }
+}
+
+Mesh& Mesh::operator=(const Mesh& other) {
+    if (this != &other) {
+        Mesh copy(other);
+        *this = std::move(copy);
+    }
+    return *this;
 }
 
 Mesh::Mesh(fs::path obj, bool interpolateNormals) {
@@ -30,45 +64,17 @@ Mesh::Mesh(fs::path obj, bool interpolateNormals) {
         throw std::runtime_error("Failed to open OBJ file: " + obj.string());
     }
 
-    std::vector<math::Vec3> positions;
-    std::vector<math::Vec3> normals;
-    std::vector<math::Vec3> uvs;
     std::vector<fs::path> materialLibraries;
     std::vector<std::string> faceMaterialNames;
     std::string currentMaterialName;
-    std::unordered_map<std::string, uint32_t> vertexMap; // Map to store unique vertex combinations
+    constexpr uint32_t missingIndex = std::numeric_limits<uint32_t>::max();
+    std::vector<std::array<uint32_t, 3>> vertexIndices;
 
-    struct IVertex {
-        uint32_t position;
-        uint32_t uv;
-        uint32_t normal;
-    };
-
-    auto resolveIndex = [](int index, size_t count) -> size_t {
-        if (index > 0) {
-            const size_t resolved = static_cast<size_t>(index - 1);
-            if (resolved < count) {
-                return resolved;
-            }
-        } else if (index < 0) {
-            const int resolved = static_cast<int>(count) + index;
-            if (resolved >= 0 && static_cast<size_t>(resolved) < count) {
-                return static_cast<size_t>(resolved);
-            }
-        }
-
-        throw std::runtime_error("OBJ index is outside the available data");
-    };
-
-    auto appendVertex = [&](const IVertex& vertex) -> uint32_t {
-        Vertex meshVertex;
-        meshVertex.position = positions[resolveIndex(vertex.position, positions.size())];
-        meshVertex.normal = vertex.normal == 0 ? math::Vec3(0, 0, 0) : normals[resolveIndex(vertex.normal, normals.size())];
-        meshVertex.uv = vertex.uv == 0 ? math::Vec3(0, 0, 0) : uvs[resolveIndex(vertex.uv, uvs.size())];
-
-        const uint32_t vertexIndex = static_cast<uint32_t>(vertices.size());
-        vertices.push_back(meshVertex);
-        return vertexIndex;
+    auto resolveIndex = [](int index, size_t count) -> uint32_t {
+        const int resolved = index > 0 ? index - 1 : static_cast<int>(count) + index;
+        if (index == 0 || resolved < 0 || static_cast<size_t>(resolved) >= count)
+            throw std::runtime_error("OBJ index is outside the available data");
+        return static_cast<uint32_t>(resolved);
     };
 
     std::string line;
@@ -88,7 +94,7 @@ Mesh::Mesh(fs::path obj, bool interpolateNormals) {
         } else if (prefix == "vt") {
             float u, v;
             iss >> u >> v;
-            uvs.emplace_back(u, v, 0.0f); // Store UVs as Vec3 with z=0
+            texcoords.emplace_back(u, v, 0.0f);
         } else if (prefix == "mtllib") {
             std::string libraryName;
             while (iss >> libraryName) {
@@ -97,104 +103,64 @@ Mesh::Mesh(fs::path obj, bool interpolateNormals) {
         } else if (prefix == "usemtl") {
             iss >> currentMaterialName;
         } else if (prefix == "f") {
-
-            std::vector<IVertex> face;
-            std::vector<std::string> faceTokens;
+            std::vector<std::array<uint32_t, 3>> face;
             std::string faceToken;
             while (iss >> faceToken) {
-                IVertex vertex{0, 0, 0};
+                std::array<uint32_t, 3> indices{missingIndex, missingIndex, missingIndex};
                 std::stringstream tokenStream(faceToken);
                 std::string indexPart;
-                std::vector<std::string> indexParts;
-
-                while (std::getline(tokenStream, indexPart, '/')) {
-                    indexParts.push_back(indexPart);
+                if (!std::getline(tokenStream, indexPart, '/') || indexPart.empty()) {
+                    throw std::runtime_error("Invalid OBJ face reference: " + faceToken);
                 }
-
-                if (indexParts.empty() || indexParts.size() > 3 || indexParts[0].empty()) {
+                indices[0] = resolveIndex(std::stoi(indexPart), positions.size());
+                if (std::getline(tokenStream, indexPart, '/') && !indexPart.empty()) {
+                    indices[2] = resolveIndex(std::stoi(indexPart), texcoords.size());
+                }
+                if (std::getline(tokenStream, indexPart, '/') && !indexPart.empty()) {
+                    indices[1] = resolveIndex(std::stoi(indexPart), normals.size());
+                }
+                if (std::getline(tokenStream, indexPart, '/')) {
                     throw std::runtime_error("Invalid OBJ face reference: " + faceToken);
                 }
 
-                vertex.position = std::stoi(indexParts[0]);
-                if (indexParts.size() > 1 && !indexParts[1].empty()) {
-                    vertex.uv = std::stoi(indexParts[1]);
-                }
-                if (indexParts.size() > 2 && !indexParts[2].empty()) {
-                    vertex.normal = std::stoi(indexParts[2]);
-                }
-
-                face.push_back(vertex);
-                faceTokens.push_back(faceToken);
+                face.push_back(indices);
             }
 
             if (face.size() < 3) {
                 throw std::runtime_error("OBJ face has fewer than three vertices");
             }
 
-            if (interpolateNormals) {
-                for (size_t faceIndex = 1; faceIndex + 1 < face.size(); ++faceIndex) {
-                    const IVertex triangle[] = {
-                        face[0], face[faceIndex], face[faceIndex + 1]
-                    };
-
-                    for (const IVertex& vertex : triangle) {
-                        vertexIndices.push_back(appendVertex(vertex));
-                    }
-                    faceMaterialNames.push_back(currentMaterialName);
-                }
-            } else {
-                const bool hasVertexNormals = std::all_of(
-                    face.begin(),
-                    face.end(),
-                    [](const IVertex& vertex) { return vertex.normal != 0; }
-                );
-                if (!hasVertexNormals) {
-                    for (size_t faceIndex = 1; faceIndex + 1 < face.size(); ++faceIndex) {
-                        const uint32_t i0 = appendVertex(face[0]);
-                        const uint32_t i1 = appendVertex(face[faceIndex]);
-                        const uint32_t i2 = appendVertex(face[faceIndex + 1]);
-                        Vertex& a = vertices[i0];
-                        Vertex& b = vertices[i1];
-                        Vertex& c = vertices[i2];
-                        const math::Vec3 faceNormal =
-                            (b.position - a.position).cross(c.position - a.position).normalize();
-                        a.normal = faceNormal;
-                        b.normal = faceNormal;
-                        c.normal = faceNormal;
-                        vertexIndices.push_back(i0);
-                        vertexIndices.push_back(i1);
-                        vertexIndices.push_back(i2);
-                        faceMaterialNames.push_back(currentMaterialName);
-                    }
-                    continue;
-                }
-
-                std::vector<uint32_t> faceIndices;
-                faceIndices.reserve(face.size());
-
-                for (size_t faceIndex = 0; faceIndex < face.size(); ++faceIndex) {
-                    const auto existingVertex = vertexMap.find(faceTokens[faceIndex]);
-                    if (existingVertex != vertexMap.end()) {
-                        faceIndices.push_back(existingVertex->second);
-                        continue;
-                    }
-
-                    const uint32_t vertexIndex = appendVertex(face[faceIndex]);
-                    vertexMap.emplace(faceTokens[faceIndex], vertexIndex);
-                    faceIndices.push_back(vertexIndex);
-                }
-
-                for (size_t faceIndex = 1; faceIndex + 1 < faceIndices.size(); ++faceIndex) {
-                    vertexIndices.push_back(faceIndices[0]);
-                    vertexIndices.push_back(faceIndices[faceIndex]);
-                    vertexIndices.push_back(faceIndices[faceIndex + 1]);
-                    faceMaterialNames.push_back(currentMaterialName);
-                }
+            for (size_t faceIndex = 1; faceIndex + 1 < face.size(); ++faceIndex) {
+                vertexIndices.insert(vertexIndices.end(), {
+                    face[0], face[faceIndex], face[faceIndex + 1]
+                });
+                faceMaterialNames.push_back(currentMaterialName);
             }
         }
     }
 
-    objFile.close();
+    const uint32_t defaultTexcoord = static_cast<uint32_t>(texcoords.size());
+    texcoords.emplace_back(0.0f, 0.0f, 0.0f);
+    for (size_t index = 0; index < vertexIndices.size(); index += 3) {
+        const bool hasNormals = vertexIndices[index][1] != missingIndex &&
+            vertexIndices[index + 1][1] != missingIndex &&
+            vertexIndices[index + 2][1] != missingIndex;
+        uint32_t generatedNormal = missingIndex;
+        if (!hasNormals) {
+            const math::Vec3& a = positions[vertexIndices[index][0]];
+            const math::Vec3& b = positions[vertexIndices[index + 1][0]];
+            const math::Vec3& c = positions[vertexIndices[index + 2][0]];
+            generatedNormal = static_cast<uint32_t>(normals.size());
+            normals.push_back((b - a).cross(c - a).normalize());
+        }
+
+        for (size_t corner = index; corner < index + 3; ++corner) {
+            if (!hasNormals)
+                vertexIndices[corner][1] = generatedNormal;
+            if (vertexIndices[corner][2] == missingIndex)
+                vertexIndices[corner][2] = defaultTexcoord;
+        }
+    }
 
     std::unordered_map<std::string, uint32_t> materialLookup;
     loadMaterials(materialLibraries, materialLookup);
@@ -204,8 +170,27 @@ Mesh::Mesh(fs::path obj, bool interpolateNormals) {
         materialIndices.push_back(material == materialLookup.end() ? 0 : material->second);
     }
 
-    if (interpolateNormals) {
-        *this = this->interpolateNormals();
+    if (interpolateNormals)
+        this->interpolateNormals(vertexIndices);
+
+    const auto makeVertex = [&](uint32_t index) {
+        const std::array<uint32_t, 3>& indices = vertexIndices[index];
+        return Vertex{
+            &positions[indices[0]],
+            &normals[indices[1]],
+            &texcoords[indices[2]]
+        };
+    };
+    triangles.reserve(faceMaterialNames.size());
+    for (uint32_t faceIndex = 0; faceIndex < faceMaterialNames.size(); ++faceIndex) {
+        const graphics::Material* material = materials[materialIndices[faceIndex]];
+        const uint32_t vertexIndex = faceIndex * 3;
+        triangles.push_back({
+            makeVertex(vertexIndex),
+            makeVertex(vertexIndex + 1),
+            makeVertex(vertexIndex + 2),
+            material
+        });
     }
 }
 
@@ -258,10 +243,8 @@ void Mesh::loadMaterials(const std::vector<fs::path>& materialLibraries, std::un
                 std::string textureName;
                 std::getline(iss >> std::ws, textureName);
                 const fs::path texturePath = libraryPath.parent_path() / textureName;
-                if (!fs::exists(texturePath)) {
-                    throw std::runtime_error("Failed to find material texture: " + texturePath.string());
-                }
-                currentMaterial->loadTextureMap(graphics::Image<graphics::Colour>::load(texturePath));
+                if (!textureName.empty() && fs::exists(texturePath))
+                    currentMaterial->loadTextureMap(graphics::Image<graphics::Colour>::load(texturePath));
             } else if (currentMaterial && (directive == "map_bump" || directive == "bump")) {
                 std::vector<std::string> tokens;
                 std::string token;
@@ -301,20 +284,15 @@ void Mesh::loadMaterials(const std::vector<fs::path>& materialLibraries, std::un
                     if (!normalName.empty()) normalName += ' ';
                     normalName += tokens[i];
                 }
-                if (normalName.empty())
-                    throw std::runtime_error("Missing bump map texture in: " + libraryPath.string());
-
                 const fs::path texturePath = libraryPath.parent_path() / normalName;
-                if (!fs::exists(texturePath)) {
-                    throw std::runtime_error("Failed to find material texture: " + texturePath.string());
-                }
-                currentMaterial->loadNormalMap(graphics::Image<math::Vec3>::load(texturePath));
+                if (!normalName.empty() && fs::exists(texturePath))
+                    currentMaterial->loadNormalMap(graphics::Image<math::Vec3>::load(texturePath));
             }
         }
     }
 }
 
-Mesh Mesh::interpolateNormals() const {
+void Mesh::interpolateNormals(std::vector<std::array<uint32_t, 3>>& vertices) {
     struct PositionKey {
         float x;
         float y;
@@ -337,70 +315,35 @@ Mesh Mesh::interpolateNormals() const {
     };
 
     std::unordered_map<PositionKey, math::Vec3, PositionHash> normalSums;
-    normalSums.reserve(vertices.size());
-    for (size_t index = 0; index + 2 < vertexIndices.size(); index += 3) {
-        const Vertex& a = vertices[vertexIndices[index]];
-        const Vertex& b = vertices[vertexIndices[index + 1]];
-        const Vertex& c = vertices[vertexIndices[index + 2]];
-        const math::Vec3 faceNormal = (b.position - a.position).cross(c.position - a.position);
+    normalSums.reserve(positions.size());
+    for (size_t index = 0; index + 2 < vertices.size(); index += 3) {
+        const math::Vec3& a = positions[vertices[index][0]];
+        const math::Vec3& b = positions[vertices[index + 1][0]];
+        const math::Vec3& c = positions[vertices[index + 2][0]];
+        const math::Vec3 faceNormal = (b - a).cross(c - a);
         if (!std::isfinite(faceNormal.x) || !std::isfinite(faceNormal.y) ||
             !std::isfinite(faceNormal.z) || faceNormal.magnitude() == 0.0f) {
             continue;
         }
 
-        normalSums[keyFor(a.position)] += faceNormal;
-        normalSums[keyFor(b.position)] += faceNormal;
-        normalSums[keyFor(c.position)] += faceNormal;
+        normalSums[keyFor(a)] += faceNormal;
+        normalSums[keyFor(b)] += faceNormal;
+        normalSums[keyFor(c)] += faceNormal;
     }
 
-    Mesh result;
-    result.vertices = vertices;
-    result.vertexIndices = vertexIndices;
-    result.materialIndices = materialIndices;
-
-    for (Vertex& vertex : result.vertices) {
-        const auto normal = normalSums.find(keyFor(vertex.position));
+    std::vector<math::Vec3> interpolatedNormals;
+    interpolatedNormals.reserve(positions.size());
+    for (const math::Vec3& position : positions) {
+        const auto normal = normalSums.find(keyFor(position));
         if (normal != normalSums.end()) {
-            vertex.normal = normal->second.normalize();
-        } else if (std::isfinite(vertex.normal.x) && std::isfinite(vertex.normal.y) &&
-                   std::isfinite(vertex.normal.z) && vertex.normal.magnitude() > 0.0f) {
-            vertex.normal = vertex.normal.normalize();
+            interpolatedNormals.push_back(normal->second.normalize());
         } else {
-            vertex.normal = math::Vec3(0.0f, 0.0f, 0.0f);
+            interpolatedNormals.emplace_back(0.0f, 0.0f, 0.0f);
         }
     }
-
-    std::unordered_map<const graphics::Material*, std::shared_ptr<graphics::Material>> materialCopies;
-    materialCopies.reserve(ownedMaterials.size() + materials.size());
-    result.ownedMaterials.reserve(ownedMaterials.size() + materials.size());
-    for (const auto& material : ownedMaterials) {
-        if (!material) {
-            result.ownedMaterials.push_back(nullptr);
-            continue;
-        }
-
-        auto copy = std::make_shared<graphics::Material>(*material);
-        materialCopies.emplace(material.get(), copy);
-        result.ownedMaterials.push_back(std::move(copy));
-    }
-
-    result.materials.reserve(materials.size());
-    for (const graphics::Material* material : materials) {
-        if (!material) {
-            result.materials.push_back(nullptr);
-            continue;
-        }
-
-        auto copy = materialCopies.find(material);
-        if (copy == materialCopies.end()) {
-            auto ownedCopy = std::make_shared<graphics::Material>(*material);
-            copy = materialCopies.emplace(material, std::move(ownedCopy)).first;
-            result.ownedMaterials.push_back(copy->second);
-        }
-        result.materials.push_back(copy->second.get());
-    }
-
-    return result;
+    normals = std::move(interpolatedNormals);
+    for (std::array<uint32_t, 3>& vertex : vertices)
+        vertex[1] = vertex[0];
 }
 
 
@@ -415,66 +358,49 @@ Mesh Mesh::interpolateNormals() const {
 
 
 uint32_t Mesh::getNumFaces() const {
-    return static_cast<uint32_t>(vertexIndices.size() / 3);
+    return static_cast<uint32_t>(triangles.size());
 }
 
 uint32_t Mesh::getNumVertices() const {
-    return static_cast<uint32_t>(vertices.size());
+    return static_cast<uint32_t>(triangles.size() * 3);
+}
+
+const Vertex& Mesh::getVertex(uint32_t index) const {
+    const Triangle& triangle = triangles[index / 3];
+    switch (index % 3) {
+    case 0: return triangle.v0;
+    case 1: return triangle.v1;
+    default: return triangle.v2;
+    }
 }
 
 Triangle Mesh::getTri(uint32_t index) const {
-    const uint32_t faceIndex = index * 3;
-    const uint32_t v0 = vertexIndices[faceIndex];
-    const uint32_t v1 = vertexIndices[faceIndex + 1];
-    const uint32_t v2 = vertexIndices[faceIndex + 2];
-
-    const graphics::Material* material = nullptr;
-    if (!materials.empty()) {
-        if (materialIndices.empty()) {
-            material = materials[index % materials.size()];
-        } else {
-            material = materials[materialIndices[index]];
-        }
-    }
-
-    return {
-        &vertices[v0],
-        &vertices[v1],
-        &vertices[v2],
-        material
-    };
+    return triangles[index];
 }
 
 uint32_t Mesh::getIndice(uint32_t index) const {
-    return vertexIndices[index];
+    return index;
 }
 
 std::vector<uint32_t> Mesh::getTriIndices(uint32_t index) const {
     const uint32_t faceIndex = index * 3;
     return {
-        vertexIndices[faceIndex],
-        vertexIndices[faceIndex + 1],
-        vertexIndices[faceIndex + 2]
+        faceIndex,
+        faceIndex + 1,
+        faceIndex + 2
     };
 }
 
 std::vector<Triangle> Mesh::getAllTri() const {
-    std::vector<Triangle> triangles;
-    triangles.reserve(getNumFaces());
-
-    for (uint32_t i = 0; i < getNumFaces(); ++i) {
-        triangles.push_back(getTri(i));
-    }
-
     return triangles;
 }
 
-const Vertex& Mesh::getVertex(uint32_t index) const {
-    return vertices[index];
-}
-
 std::vector<Vertex> Mesh::getAllVertices() const {
-    return vertices;
+    std::vector<Vertex> result;
+    result.reserve(getNumVertices());
+    for (uint32_t index = 0; index < getNumVertices(); ++index)
+        result.push_back(getVertex(index));
+    return result;
 }
 
 

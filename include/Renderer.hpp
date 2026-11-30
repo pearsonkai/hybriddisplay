@@ -27,6 +27,7 @@ private:
     Shadow * worldShadow = nullptr;
 
     void renderViewport(display::Viewport& viewport, const Camera& camera, const std::vector<geometry::Triangle>& triangles);
+    static void transformBatchVertex(std::vector<math::Vec3>& positions, std::vector<math::Vec3>& normals, std::vector<math::Vec3>& texcoords, const std::array<uint32_t, 2>& range, const geometry::Mesh& mesh, const math::Transform& cameraTransform, const math::Transform& transform);
 
 public:
     
@@ -49,9 +50,6 @@ public:
     );
     static void outlineViewport(display::Viewport& viewport, graphics::Colour colour = graphics::COLOUR_RED);
     
-    static geometry::Vertex transformVertex(geometry::Vertex vertex, const math::Transform& cameraTransform, const math::Transform& modelTransform);
-    static void transformBatchVertex(std::vector<geometry::Vertex>& list, const std::array<uint32_t, 2>& range, const geometry::Mesh& mesh, const math::Transform& cameraTransform, const math::Transform& transform);
-
     void wireframe(std::vector<display::Viewport>& viewports, const Camera& camera, const geometry::World& world);
     void rasterize(std::vector<display::Viewport>& viewports, const Camera& camera, const geometry::World& world);
     void raytrace(std::vector<display::Viewport>& viewports, const Camera& camera, const geometry::World& world);

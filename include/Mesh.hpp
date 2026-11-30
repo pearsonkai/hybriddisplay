@@ -2,38 +2,47 @@
 #define MESH_HPP
 
 #include "Material.hpp"
+#include <array>
+#include <cstdint>
 #include <memory>
 #include <unordered_map>
+#include <vector>
 
 namespace hybriddisplay::geometry {
     
 struct Vertex {
-    math::Vec3 position;
-    math::Vec3 normal;
-    math::Vec3 uv;
+    const math::Vec3* position;
+    const math::Vec3* normal;
+    const math::Vec3* uv;
     //math::Vec3 tangent, bitangent; // tangent and bitangent vectors for normal mapping
 };
 
 struct Triangle {
-    const Vertex *v0, *v1, *v2;
+    Vertex v0, v1, v2;
     const graphics::Material* material;
     math::Vec3 getNormal() const;
 };
 
 class Mesh {
 private:
-    std::vector<uint32_t> vertexIndices;
-    std::vector<Vertex> vertices;
+    std::vector<Triangle> triangles;
+    std::vector<math::Vec3> positions;
+    std::vector<math::Vec3> normals;
+    std::vector<math::Vec3> texcoords;
 
     std::vector<uint32_t> materialIndices;
     std::vector<graphics::Material*> materials;
     std::vector<std::shared_ptr<graphics::Material>> ownedMaterials;
 
     void loadMaterials(const std::vector<fs::path>& materialLibraries, std::unordered_map<std::string, uint32_t>& materialLookup);
-    Mesh interpolateNormals() const; // return a copied mesh with normals averaged from adjacent faces.
+    void interpolateNormals(std::vector<std::array<uint32_t, 3>>& vertices);
     Mesh(fs::path obj, bool interpolateNormals = false);
 public:
-    Mesh();
+    Mesh() = default;
+    Mesh(const Mesh& other);
+    Mesh& operator=(const Mesh& other);
+    Mesh(Mesh&&) noexcept = default;
+    Mesh& operator=(Mesh&&) noexcept = default;
     static std::shared_ptr<Mesh> load(fs::path obj, bool interpolateNormals = false);
     static std::shared_ptr<Mesh> check(fs::path obj);
     

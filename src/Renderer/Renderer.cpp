@@ -79,19 +79,14 @@ void Renderer::outlineViewport(display::Viewport& viewport, graphics::Colour col
 
 
 // ADD SIMD OPTION IN FUTURE
-geometry::Vertex Renderer::transformVertex(geometry::Vertex vertex, const math::Transform& cameraTransform, const math::Transform& modelTransform) {
-    vertex.position = modelTransform.applyPosition(vertex.position);
-    vertex.normal = modelTransform.applyRotation(vertex.normal);
-
-    vertex.position = cameraTransform.applyInverseRotation(vertex.position - cameraTransform.getPosition());
-    vertex.normal = cameraTransform.applyInverseRotation(vertex.normal);
-
-    return vertex;
-}
-
-void Renderer::transformBatchVertex(std::vector<geometry::Vertex>& list, const std::array<uint32_t, 2>& range, const geometry::Mesh& mesh, const math::Transform& cameraTransform, const math::Transform& modelTransform) {
+void Renderer::transformBatchVertex(std::vector<math::Vec3>& positions, std::vector<math::Vec3>& normals, std::vector<math::Vec3>& texcoords, const std::array<uint32_t, 2>& range, const geometry::Mesh& mesh, const math::Transform& cameraTransform, const math::Transform& modelTransform) {
     for(uint32_t i = range[0]; i < range[1]; i++) {
-        list[i] = transformVertex(mesh.getVertex(i), cameraTransform, modelTransform);
+        const geometry::Vertex& vertex = mesh.getVertex(i);
+        positions[i] = cameraTransform.applyInverseRotation(
+            modelTransform.applyPosition(*vertex.position) - cameraTransform.getPosition());
+        normals[i] = cameraTransform.applyInverseRotation(
+            modelTransform.applyRotation(*vertex.normal));
+        texcoords[i] = *vertex.uv;
     }
 }
 

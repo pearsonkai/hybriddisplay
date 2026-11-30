@@ -110,13 +110,4 @@ Vec3 Transform::applyNormal(const Vec3& normal) const {
     return applyRotation(normal * scale);
 }
 
-geometry::Vertex Transform::apply(const geometry::Vertex& vertex) {
-    return {applyPosition(vertex.position),applyNormal(vertex.normal),vertex.uv};
-}
-
-/*
-void Transform::apply(const std::vector<geometry::Vertex>& source, std::vector<geometry::Vertex>& destination) {
-
-}*/
-
 };

@@ -1,7 +1,7 @@
 #ifndef TRANSFORM_HPP
 #define TRANSFORM_HPP
 
-#include "Mesh.hpp"
+#include "Vec3.hpp"
 
 namespace hybriddisplay::math {
 
@@ -39,8 +39,6 @@ public:
     Vec3 applyPosition(const Vec3& point) const;
     Vec3 applyNormal(const Vec3& normal) const;
 
-    geometry::Vertex apply(const geometry::Vertex& vertex);
-    //void Transform::apply(const std::vector<geometry::Vertex>& source, std::vector<geometry::Vertex>& destination);
 };
 
 };
