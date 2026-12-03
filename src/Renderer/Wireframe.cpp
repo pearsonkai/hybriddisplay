@@ -82,51 +82,15 @@ bool Renderer::clipLineToBounds(const display::Viewport& viewport, math::Vec3& p
 }
 
 
-void Renderer::wireframe(std::vector<display::Viewport>& viewports, const Camera& camera, const geometry::World& world)
+void Renderer::wireframeScene(std::vector<display::Viewport>& viewports, const Camera& camera, const RenderScene& scene)
 {
     const float nearPlane = camera.getNearPlane();
-    const math::Transform& cameraTransform = camera.getTransform();
 
-    for (const geometry::Model& model : world.getVisibleModels())
-    {
-        const geometry::Mesh& mesh = *model.mesh;
-        const math::Transform& modelTransform = model.transform;
-        const uint32_t vertexCount = mesh.getNumVertices();
-        // const uint32_t faceCount = mesh.getNumFaces();
-
-        std::vector<math::Vec3> positions(vertexCount), normals(vertexCount), texcoords(vertexCount);
-        uint8_t numThreads = pool->getNumThreads();
-        if (numThreads == 0 || vertexCount < 256) {
-            transformBatchVertex(positions, normals, texcoords, {0, vertexCount}, mesh, cameraTransform, modelTransform);
-        } else {
-            const uint32_t workerCount = std::min<uint32_t>(numThreads, vertexCount);
-            const uint32_t chunkSize = (vertexCount + workerCount - 1) / workerCount;
-
-            for (uint32_t thread = 0; thread < workerCount; ++thread) {
-                const uint32_t start = thread * chunkSize;
-                const uint32_t end = std::min(start + chunkSize, vertexCount);
-
-                pool->add([&, start, end]() {
-                    transformBatchVertex(
-                        positions, normals, texcoords,
-                        {start, end},
-                        mesh, cameraTransform, modelTransform);
-                });
-            }
-        }
-
-        pool->wait();
-        auto drawViewport = [&](display::Viewport& viewport) {
-        
-            for (uint32_t i = 0; i < mesh.getNumFaces(); ++i) {
-            const uint32_t i0 = mesh.getIndice(i * 3 + 0);
-            const uint32_t i1 = mesh.getIndice(i * 3 + 1);
-            const uint32_t i2 = mesh.getIndice(i * 3 + 2);
-
-            const math::Vec3& a = positions[i0];
-            const math::Vec3& b = positions[i1];
-            const math::Vec3& c = positions[i2];
-
+    const auto drawViewport = [&](display::Viewport& viewport) {
+        for (const geometry::Triangle& triangle : scene.triangles) {
+            const math::Vec3& a = *triangle.v0.position;
+            const math::Vec3& b = *triangle.v1.position;
+            const math::Vec3& c = *triangle.v2.position;
             const float depthA = -a.z;
             const float depthB = -b.z;
             const float depthC = -c.z;
@@ -135,32 +99,23 @@ void Renderer::wireframe(std::vector<display::Viewport>& viewports, const Camera
 
             if (!allInFront && depthA < nearPlane && depthB < nearPlane && depthC < nearPlane)
                 continue;
-
             if (allInFront && viewport.triangleOutside(camera.getFocalLength(), a, b, c))
                 continue;
-
-            /* Backface Culling -> 
-            math::Vec3 normal = (b - a).cross(c - a);
-            math::Vec3 toCamera = camera.getTransform().getPosition() - ( (a + b + c) / 3);
-            if (normal.dot(toCamera) <= 0)
-                continue;
-            */
 
             drawClippedLine(viewport, camera, a, b, graphics::COLOUR_MAGENTA);
             drawClippedLine(viewport, camera, b, c, graphics::COLOUR_MAGENTA);
             drawClippedLine(viewport, camera, c, a, graphics::COLOUR_MAGENTA);
-        }};
-
-
-        for (display::Viewport& viewport : viewports)
-        {
-            display::Viewport* ptr_viewport = &viewport;
-            pool->add([&, ptr_viewport]() { drawViewport(*ptr_viewport); });
         }
-        
-        pool->wait();
-    }
+    };
 
+    for (display::Viewport& viewport : viewports) {
+        if (pool)
+            pool->add([&, viewportPtr = &viewport]() { drawViewport(*viewportPtr); });
+        else
+            drawViewport(viewport);
+    }
+    if (pool)
+        pool->wait();
 }
 
 };

@@ -90,6 +90,76 @@ void Renderer::transformBatchVertex(std::vector<math::Vec3>& positions, std::vec
     }
 }
 
+Renderer::RenderScene Renderer::transformScene(const Camera& camera, const geometry::World& world) const {
+    const std::vector<geometry::Model>& models = world.getVisibleModels();
+    RenderScene scene;
+    scene.models.reserve(models.size());
+
+    for (const geometry::Model& model : models) {
+        if (!model.mesh)
+            continue;
+
+        const geometry::Mesh& mesh = *model.mesh;
+        scene.models.emplace_back();
+        RenderScene::ModelVertices& vertices = scene.models.back();
+        const uint32_t vertexCount = mesh.getNumVertices();
+        vertices.positions.resize(vertexCount);
+        vertices.normals.resize(vertexCount);
+        vertices.texcoords.resize(vertexCount);
+
+        const uint8_t numThreads = pool ? pool->getNumThreads() : 0;
+        if (numThreads == 0 || vertexCount < 256) {
+            transformBatchVertex(
+                vertices.positions, vertices.normals, vertices.texcoords,
+                {0, vertexCount}, mesh, camera.getTransform(), model.transform);
+        } else {
+            const uint32_t workerCount = std::min<uint32_t>(numThreads, vertexCount);
+            const uint32_t chunkSize = (vertexCount + workerCount - 1) / workerCount;
+            for (uint32_t thread = 0; thread < workerCount; ++thread) {
+                const uint32_t start = thread * chunkSize;
+                const uint32_t end = std::min(start + chunkSize, vertexCount);
+                pool->add([&, start, end]() {
+                    transformBatchVertex(
+                        vertices.positions, vertices.normals, vertices.texcoords,
+                        {start, end}, mesh, camera.getTransform(), model.transform);
+                });
+            }
+            pool->wait();
+        }
+
+        for (uint32_t face = 0; face < mesh.getNumFaces(); ++face) {
+            const geometry::Triangle source = mesh.getTri(face);
+            const uint32_t i0 = mesh.getIndice(face * 3);
+            const uint32_t i1 = mesh.getIndice(face * 3 + 1);
+            const uint32_t i2 = mesh.getIndice(face * 3 + 2);
+            scene.triangles.push_back({
+                {&vertices.positions[i0], &vertices.normals[i0], &vertices.texcoords[i0]},
+                {&vertices.positions[i1], &vertices.normals[i1], &vertices.texcoords[i1]},
+                {&vertices.positions[i2], &vertices.normals[i2], &vertices.texcoords[i2]},
+                source.material
+            });
+        }
+    }
+
+    return scene;
+}
+
+void Renderer::rasterize(std::vector<display::Viewport>& viewports, const Camera& camera, const geometry::World& world) {
+    const RenderScene scene = transformScene(camera, world);
+    rasterizeScene(viewports, camera, scene);
+}
+
+void Renderer::raytrace(std::vector<display::Viewport>& viewports, const Camera& camera, const geometry::World& world) {
+    if (!(camera.getFocalLength() > 0.0f))
+        return;
+    const RenderScene scene = transformScene(camera, world);
+    raytraceScene(viewports, camera, scene);
+}
+
+void Renderer::wireframe(std::vector<display::Viewport>& viewports, const Camera& camera, const geometry::World& world) {
+    const RenderScene scene = transformScene(camera, world);
+    wireframeScene(viewports, camera, scene);
+}
 
 
 };

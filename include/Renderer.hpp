@@ -19,6 +19,13 @@ class Renderer {
 private:
     threading::Pool* pool = nullptr;
     Culling cullingStyle = backface;
+    struct RenderScene {
+        struct ModelVertices {
+            std::vector<math::Vec3> positions, normals, texcoords;
+        };
+        std::vector<ModelVertices> models;
+        std::vector<geometry::Triangle> triangles;
+    };
     struct Shadow {
         Camera source;
         graphics::Image<float> cache;
@@ -26,6 +33,10 @@ private:
     };
     Shadow * worldShadow = nullptr;
 
+    RenderScene transformScene(const Camera& camera, const geometry::World& world) const;
+    void rasterizeScene(std::vector<display::Viewport>& viewports, const Camera& camera, const RenderScene& scene);
+    void raytraceScene(std::vector<display::Viewport>& viewports, const Camera& camera, const RenderScene& scene);
+    void wireframeScene(std::vector<display::Viewport>& viewports, const Camera& camera, const RenderScene& scene);
     void renderViewport(display::Viewport& viewport, const Camera& camera, const std::vector<geometry::Triangle>& triangles);
     static void transformBatchVertex(std::vector<math::Vec3>& positions, std::vector<math::Vec3>& normals, std::vector<math::Vec3>& texcoords, const std::array<uint32_t, 2>& range, const geometry::Mesh& mesh, const math::Transform& cameraTransform, const math::Transform& transform);
 

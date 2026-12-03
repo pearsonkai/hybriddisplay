@@ -39,8 +39,7 @@ Mesh::Mesh(const Mesh& other)
 
     triangles.reserve(other.triangles.size());
     for (const Triangle& triangle : other.triangles) {
-        triangles.push_back({copyVertex(triangle.v0), copyVertex(triangle.v1),
-                             copyVertex(triangle.v2), triangle.material});
+        triangles.push_back({copyVertex(triangle.v0), copyVertex(triangle.v1), copyVertex(triangle.v2), triangle.material});
     }
 }
 

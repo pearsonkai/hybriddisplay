@@ -75,6 +75,8 @@ void Renderer::renderViewport(display::Viewport& viewport, const Camera& camera,
                 float hitU = 0.0f, hitV = 0.0f;
 
                 for (const geometry::Triangle& triangle : triangles) {
+                    if (!triangle.material)
+                        continue;
                     float distance;
                     float u, v;
                     if (ray.intersect(triangle, distance, u, v) && distance < nearestDistance) {
@@ -126,78 +128,14 @@ void Renderer::renderViewport(display::Viewport& viewport, const Camera& camera,
     }
 }
 
-void Renderer::raytrace(std::vector<display::Viewport>& viewports, const Camera& camera, const geometry::World& world) {
-    const float focalLength = camera.getFocalLength();
-    if (!(focalLength > 0.0f))
-        return;
-
-    size_t vertexCount = 0;
-    for (const geometry::Model& model : world.getVisibleModels()) {
-        if (model.mesh)
-            vertexCount += model.mesh->getNumVertices();
-    }
-
-    std::vector<math::Vec3> positions, normals, texcoords;
-    positions.reserve(vertexCount);
-    normals.reserve(vertexCount);
-    texcoords.reserve(vertexCount);
-    std::vector<geometry::Triangle> triangles;
-    for (const geometry::Model& model : world.getVisibleModels()) {
-        if (!model.mesh)
-            continue;
-
-        const geometry::Mesh& mesh = *model.mesh;
-        const size_t offset = positions.size();
-        const uint32_t modelVertexCount = mesh.getNumVertices();
-        std::vector<math::Vec3> viewPositions(modelVertexCount), viewNormals(modelVertexCount), viewTexcoords(modelVertexCount);
-        const uint8_t numThreads = pool ? pool->getNumThreads() : 0;
-        if (numThreads == 0 || modelVertexCount < 256) {
-            transformBatchVertex(viewPositions, viewNormals, viewTexcoords, {0, modelVertexCount}, mesh, camera.getTransform(), model.transform);
-        } else {
-            const uint32_t workerCount = std::min<uint32_t>(numThreads, modelVertexCount);
-            const uint32_t chunkSize = (modelVertexCount + workerCount - 1) / workerCount;
-
-            for (uint32_t thread = 0; thread < workerCount; ++thread) {
-                const uint32_t start = thread * chunkSize;
-                const uint32_t end = std::min(start + chunkSize, modelVertexCount);
-
-                pool->add([&, start, end]() {
-                    transformBatchVertex(
-                        viewPositions, viewNormals, viewTexcoords,
-                        {start, end},
-                        mesh, camera.getTransform(), model.transform);
-                });
-            }
-            pool->wait();
-        }
-        positions.insert(positions.end(), viewPositions.begin(), viewPositions.end());
-        normals.insert(normals.end(), viewNormals.begin(), viewNormals.end());
-        texcoords.insert(texcoords.end(), viewTexcoords.begin(), viewTexcoords.end());
-
-        for (uint32_t i = 0; i < mesh.getNumFaces(); ++i) {
-            const geometry::Triangle source = mesh.getTri(i);
-            if (!source.material)
-                continue;
-
-            const size_t i0 = offset + mesh.getIndice(i * 3);
-            const size_t i1 = offset + mesh.getIndice(i * 3 + 1);
-            const size_t i2 = offset + mesh.getIndice(i * 3 + 2);
-            triangles.push_back({
-                {&positions[i0], &normals[i0], &texcoords[i0]},
-                {&positions[i1], &normals[i1], &texcoords[i1]},
-                {&positions[i2], &normals[i2], &texcoords[i2]},
-                source.material
-            });
-        }
-    }
-
+void Renderer::raytraceScene(std::vector<display::Viewport>& viewports, const Camera& camera, const RenderScene& scene) {
     for (display::Viewport& viewport : viewports) {
         if (pool)
-            pool->add([this, &camera, &triangles, viewportPtr = &viewport]() {
-                this->renderViewport(*viewportPtr, camera, triangles);
+            pool->add([this, &camera, &scene, viewportPtr = &viewport]() {
+                this->renderViewport(*viewportPtr, camera, scene.triangles);
             });
         else
-            renderViewport(viewport, camera, triangles);
+            renderViewport(viewport, camera, scene.triangles);
     }
     if (pool)
         pool->wait();

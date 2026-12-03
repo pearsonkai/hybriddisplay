@@ -346,54 +346,19 @@ void Renderer::drawTriangle(
 }
 
 
-void Renderer::rasterize(std::vector<display::Viewport>& viewports, const Camera& camera, const geometry::World& world)
+void Renderer::rasterizeScene(std::vector<display::Viewport>& viewports, const Camera& camera, const RenderScene& scene)
 {
     const float nearPlane = camera.getNearPlane();
-    const math::Transform& cameraTransform = camera.getTransform();
     const Camera* shadowCamera =
         worldShadow != nullptr && worldShadow->ready ? &worldShadow->source : nullptr;
     const graphics::Image<float>* shadowDepth =
         worldShadow != nullptr && worldShadow->ready ? &worldShadow->cache : nullptr;
 
-    for (const geometry::Model& model : world.getVisibleModels())
-    {
-        const geometry::Mesh& mesh = *model.mesh;
-        const math::Transform& modelTransform = model.transform;
-        const uint32_t vertexCount = mesh.getNumVertices();
-        // const uint32_t faceCount = mesh.getNumFaces();
-
-        std::vector<math::Vec3> positions(vertexCount), normals(vertexCount), texcoords(vertexCount);
-        uint8_t numThreads = pool->getNumThreads();
-        if (numThreads == 0 || vertexCount < 256) {
-            transformBatchVertex(positions, normals, texcoords, {0, vertexCount}, mesh, cameraTransform, modelTransform);
-        } else {
-            const uint32_t workerCount = std::min<uint32_t>(numThreads, vertexCount);
-            const uint32_t chunkSize = (vertexCount + workerCount - 1) / workerCount;
-
-            for (uint32_t thread = 0; thread < workerCount; ++thread) {
-                const uint32_t start = thread * chunkSize;
-                const uint32_t end = std::min(start + chunkSize, vertexCount);
-
-                pool->add([&, start, end]() {
-                    transformBatchVertex(
-                        positions, normals, texcoords,
-                        {start, end},
-                        mesh, cameraTransform, modelTransform);
-                });
-            }
-        }
-
-        pool->wait();
-        auto drawViewport = [&](display::Viewport& viewport) {
-        for (uint32_t i = 0; i < mesh.getNumFaces(); ++i) {
-            const uint32_t i0 = mesh.getIndice(i * 3 + 0);
-            const uint32_t i1 = mesh.getIndice(i * 3 + 1);
-            const uint32_t i2 = mesh.getIndice(i * 3 + 2);
-
-            const math::Vec3& a = positions[i0];
-            const math::Vec3& b = positions[i1];
-            const math::Vec3& c = positions[i2];
-
+    const auto drawViewport = [&](display::Viewport& viewport) {
+        for (const geometry::Triangle& triangle : scene.triangles) {
+            const math::Vec3& a = *triangle.v0.position;
+            const math::Vec3& b = *triangle.v1.position;
+            const math::Vec3& c = *triangle.v2.position;
             const float depthA = -a.z;
             const float depthB = -b.z;
             const float depthC = -c.z;
@@ -402,48 +367,25 @@ void Renderer::rasterize(std::vector<display::Viewport>& viewports, const Camera
 
             if (!allInFront && depthA < nearPlane && depthB < nearPlane && depthC < nearPlane)
                 continue;
-            
-            math::Vec3 normal = (b - a).cross(c - a);
-            math::Vec3 toCamera = (a + b + c) / -3.0f;
-            
-            switch(cullingStyle) {
-                case none:
-                default:
-                    break;
-                case backface:
-                    if (normal.dot(toCamera) <= 0.0f) {
-                        continue;
-                    }
-                    break;
-                case frontface:
-                    if (normal.dot(toCamera) >= 0.0f) {
-                        continue;
-                    }
-                    break;
-            }
-            
 
-            graphics::Material* mat = mesh.getMaterial(i);
-            geometry::Triangle tri = {
-                {&a, &normals[i0], &texcoords[i0]},
-                {&b, &normals[i1], &texcoords[i1]},
-                {&c, &normals[i2], &texcoords[i2]},
-                mat
-            };
-            
-            drawTriangle(viewport, tri, camera, shadowCamera, shadowDepth);
-        }};
+            const math::Vec3 normal = (b - a).cross(c - a);
+            const math::Vec3 toCamera = (a + b + c) / -3.0f;
+            if ((cullingStyle == backface && normal.dot(toCamera) <= 0.0f) ||
+                (cullingStyle == frontface && normal.dot(toCamera) >= 0.0f))
+                continue;
 
-
-        for (display::Viewport& viewport : viewports)
-        {
-            display::Viewport* ptr_viewport = &viewport;
-            pool->add([&, ptr_viewport]() { drawViewport(*ptr_viewport); });
+            drawTriangle(viewport, triangle, camera, shadowCamera, shadowDepth);
         }
-        
-        pool->wait();
-    }
+    };
 
+    for (display::Viewport& viewport : viewports) {
+        if (pool)
+            pool->add([&, viewportPtr = &viewport]() { drawViewport(*viewportPtr); });
+        else
+            drawViewport(viewport);
+    }
+    if (pool)
+        pool->wait();
 }
 
 
