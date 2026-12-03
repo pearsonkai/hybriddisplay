@@ -27,7 +27,7 @@ Animation::Animation(fs::path animFile) {
         if (prefix == "usetex") {
             std::string path = "";
             iss >> path;
-            vat = Image<Colour>::load(path);
+            vat = Image<Colour>::load(animFile.parent_path() / fs::path(path));
             resizeKeyframes(vat->size.height, Keyframe{defaultDuration, defaultInterpolation});
 
         } else if (prefix == "ki") {
@@ -129,8 +129,6 @@ void Animation::addElapsed(float delta) {
 float Animation::getElapsed() const {return elapsedTotalDuration; }
 float Animation::getDuration() const {return totalDuration; }
 uint32_t Animation::getNumFrames() const {return keyframes.size(); }
-
-
 const Keyframe& Animation::sampleKeyframe(uint32_t index) const {return keyframes[index % getNumFrames()]; }
 
 

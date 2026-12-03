@@ -16,9 +16,7 @@ math::Vec3 Triangle::getNormal() const {
     const math::Vec3 p0 = *v0.position;
     const math::Vec3 p1 = *v1.position;
     const math::Vec3 p2 = *v2.position;
-    
-    math::Vec3 normal = (p0 - p1).cross(p0 - p2).normalize();
-    return normal;
+    return (p0 - p1).cross(p0 - p2).normalize();
 }
 
 Mesh::Mesh(const Mesh& other)
@@ -41,12 +39,8 @@ Mesh::Mesh(const Mesh& other)
 
     triangles.reserve(other.triangles.size());
     for (const Triangle& triangle : other.triangles) {
-        triangles.push_back({
-            copyVertex(triangle.v0),
-            copyVertex(triangle.v1),
-            copyVertex(triangle.v2),
-            triangle.material
-        });
+        triangles.push_back({copyVertex(triangle.v0), copyVertex(triangle.v1),
+                             copyVertex(triangle.v2), triangle.material});
     }
 }
 
@@ -100,10 +94,15 @@ Mesh::Mesh(fs::path obj, bool interpolateNormals) {
             while (iss >> libraryName) {
                 materialLibraries.push_back(obj.parent_path() / libraryName);
             }
+        } else if (prefix == "vatlib") {
+            std::string animation;
+            iss >> animation;
+            animations.emplace_back(graphics::Animation(fs::path(animation)));
         } else if (prefix == "usemtl") {
             iss >> currentMaterialName;
         } else if (prefix == "f") {
-            std::vector<std::array<uint32_t, 3>> face;
+            std::array<uint32_t, 3> first, previous;
+            size_t faceSize = 0;
             std::string faceToken;
             while (iss >> faceToken) {
                 std::array<uint32_t, 3> indices{missingIndex, missingIndex, missingIndex};
@@ -123,18 +122,18 @@ Mesh::Mesh(fs::path obj, bool interpolateNormals) {
                     throw std::runtime_error("Invalid OBJ face reference: " + faceToken);
                 }
 
-                face.push_back(indices);
+                if (faceSize == 0) first = indices;
+                else if (faceSize == 1) previous = indices;
+                else {
+                    vertexIndices.insert(vertexIndices.end(), {first, previous, indices});
+                    faceMaterialNames.push_back(currentMaterialName);
+                    previous = indices;
+                }
+                ++faceSize;
             }
 
-            if (face.size() < 3) {
+            if (faceSize < 3) {
                 throw std::runtime_error("OBJ face has fewer than three vertices");
-            }
-
-            for (size_t faceIndex = 1; faceIndex + 1 < face.size(); ++faceIndex) {
-                vertexIndices.insert(vertexIndices.end(), {
-                    face[0], face[faceIndex], face[faceIndex + 1]
-                });
-                faceMaterialNames.push_back(currentMaterialName);
             }
         }
     }
@@ -185,16 +184,10 @@ Mesh::Mesh(fs::path obj, bool interpolateNormals) {
     for (uint32_t faceIndex = 0; faceIndex < faceMaterialNames.size(); ++faceIndex) {
         const graphics::Material* material = materials[materialIndices[faceIndex]];
         const uint32_t vertexIndex = faceIndex * 3;
-        triangles.push_back({
-            makeVertex(vertexIndex),
-            makeVertex(vertexIndex + 1),
-            makeVertex(vertexIndex + 2),
-            material
-        });
+        triangles.push_back({makeVertex(vertexIndex), makeVertex(vertexIndex + 1),
+                             makeVertex(vertexIndex + 2), material});
     }
 }
-
-
 
 void Mesh::loadMaterials(const std::vector<fs::path>& materialLibraries, std::unordered_map<std::string, uint32_t>& materialLookup) {
     auto fallback = std::make_shared<graphics::Material>();
@@ -293,28 +286,17 @@ void Mesh::loadMaterials(const std::vector<fs::path>& materialLibraries, std::un
 }
 
 void Mesh::interpolateNormals(std::vector<std::array<uint32_t, 3>>& vertices) {
-    struct PositionKey {
-        float x;
-        float y;
-        float z;
-
-        bool operator==(const PositionKey& other) const {
-            return x == other.x && y == other.y && z == other.z;
-        }
-    };
-    struct PositionHash {
-        size_t operator()(const PositionKey& position) const {
-            size_t hash = std::hash<float>{}(position.x);
-            hash ^= std::hash<float>{}(position.y) + 0x9e3779b9 + (hash << 6) + (hash >> 2);
-            hash ^= std::hash<float>{}(position.z) + 0x9e3779b9 + (hash << 6) + (hash >> 2);
-            return hash;
-        }
+    const auto hashPosition = [](const std::array<float, 3>& position) {
+        size_t hash = std::hash<float>{}(position[0]);
+        for (size_t i = 1; i < position.size(); ++i)
+            hash ^= std::hash<float>{}(position[i]) + 0x9e3779b9 + (hash << 6) + (hash >> 2);
+        return hash;
     };
     const auto keyFor = [](const math::Vec3& position) {
-        return PositionKey{position.x, position.y, position.z};
+        return std::array<float, 3>{position.x, position.y, position.z};
     };
 
-    std::unordered_map<PositionKey, math::Vec3, PositionHash> normalSums;
+    std::unordered_map<std::array<float, 3>, math::Vec3, decltype(hashPosition)> normalSums(0, hashPosition);
     normalSums.reserve(positions.size());
     for (size_t index = 0; index + 2 < vertices.size(); index += 3) {
         const math::Vec3& a = positions[vertices[index][0]];
@@ -346,54 +328,21 @@ void Mesh::interpolateNormals(std::vector<std::array<uint32_t, 3>>& vertices) {
         vertex[1] = vertex[0];
 }
 
-
-
-
-
-
-
-
-
-
-
-
-uint32_t Mesh::getNumFaces() const {
-    return static_cast<uint32_t>(triangles.size());
-}
-
-uint32_t Mesh::getNumVertices() const {
-    return static_cast<uint32_t>(triangles.size() * 3);
-}
+uint32_t Mesh::getNumFaces() const { return static_cast<uint32_t>(triangles.size()); }
+uint32_t Mesh::getNumVertices() const { return static_cast<uint32_t>(triangles.size() * 3); }
 
 const Vertex& Mesh::getVertex(uint32_t index) const {
-    const Triangle& triangle = triangles[index / 3];
     switch (index % 3) {
-    case 0: return triangle.v0;
-    case 1: return triangle.v1;
-    default: return triangle.v2;
+    case 0: return triangles[index / 3].v0;
+    case 1: return triangles[index / 3].v1;
+    default: return triangles[index / 3].v2;
     }
 }
 
-Triangle Mesh::getTri(uint32_t index) const {
-    return triangles[index];
-}
-
-uint32_t Mesh::getIndice(uint32_t index) const {
-    return index;
-}
-
-std::vector<uint32_t> Mesh::getTriIndices(uint32_t index) const {
-    const uint32_t faceIndex = index * 3;
-    return {
-        faceIndex,
-        faceIndex + 1,
-        faceIndex + 2
-    };
-}
-
-std::vector<Triangle> Mesh::getAllTri() const {
-    return triangles;
-}
+Triangle Mesh::getTri(uint32_t index) const { return triangles[index]; }
+uint32_t Mesh::getIndice(uint32_t index) const { return index; }
+std::vector<uint32_t> Mesh::getTriIndices(uint32_t index) const { return {index * 3, index * 3 + 1, index * 3 + 2}; }
+std::vector<Triangle> Mesh::getAllTri() const { return triangles; }
 
 std::vector<Vertex> Mesh::getAllVertices() const {
     std::vector<Vertex> result;
@@ -403,9 +352,6 @@ std::vector<Vertex> Mesh::getAllVertices() const {
     return result;
 }
 
-
-graphics::Material* Mesh::getMaterial(uint32_t index) const {
-    return materials[materialIndices[index]];
-}
+graphics::Material* Mesh::getMaterial(uint32_t index) const { return materials[materialIndices[index]]; }
 
 }

@@ -1,7 +1,7 @@
 #ifndef MESH_HPP
 #define MESH_HPP
 
-#include "Material.hpp"
+#include "Animation.hpp"
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -33,6 +33,8 @@ private:
     std::vector<uint32_t> materialIndices;
     std::vector<graphics::Material*> materials;
     std::vector<std::shared_ptr<graphics::Material>> ownedMaterials;
+
+    std::vector<graphics::Animation> animations;
 
     void loadMaterials(const std::vector<fs::path>& materialLibraries, std::unordered_map<std::string, uint32_t>& materialLookup);
     void interpolateNormals(std::vector<std::array<uint32_t, 3>>& vertices);
