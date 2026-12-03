@@ -88,6 +88,16 @@ Colour::operator uint32_t() const {
     return AA | RR | GG | BB;
 }
 
+Colour::operator float() const {
+    const uint32_t bits =
+        (uint32_t(r) << 24) |
+        (uint32_t(g) << 16) |
+        (uint32_t(b) << 8)  |
+        uint32_t(a);
+
+    return (float) bits;
+}
+
 Colour::operator math::Vec3() const {
     return math::Vec3(r * INV_128 - 1.0f, g * INV_128 - 1.0f, b * INV_128 - 1.0f).normalize();
 }

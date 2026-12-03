@@ -29,4 +29,12 @@ Model& World::addModel(std::shared_ptr<Mesh> mesh, const math::Transform& transf
     return visible.back();
 }
 
+void World::updateAnimations(float deltaSeconds) {
+    for(Model model : visible) {
+        if(model.animation) {
+            model.animation->addElapsed(deltaSeconds);
+        }
+    }
+}
+
 };

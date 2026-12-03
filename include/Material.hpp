@@ -32,6 +32,7 @@ struct Colour {
     Colour(uint32_t AARRGGBB);
     Colour(float distance);
     operator uint32_t() const;
+    operator float() const;
     operator Greyscale() const;
     
     Colour(math::Vec3 vec3);
