@@ -14,6 +14,7 @@ struct Keyframe {
     };
     float time;
     Tween interpolation;
+
 };
 
 class Animation {
@@ -21,14 +22,20 @@ class Animation {
 private:
     std::shared_ptr<const Image<Colour>> vat;
     
-    float elapsedDuration = 0.0f;
+    float elapsedTotalDuration = 0.0f;
+    float elapsedKeyframeDuration = 0.0f;
     float totalDuration = 0.0f;
 
-    uint32_t activeKeyframe = 0;
+    uint32_t activeKeyframeIndex = 0;
     std::vector<Keyframe> keyframes;
+    Keyframe currentKeyframe{0.0f, Keyframe::Tween::blank};
+    Keyframe nextKeyframe{0.0f, Keyframe::Tween::blank};
 
     void resizeKeyframes(std::size_t index, Keyframe initialization);
-    uint32_t updateActiveKeyframe();
+    void updateActiveKeyframe();
+    
+    const Keyframe& sampleKeyframe(uint32_t index) const;
+    math::Vec3 sampleVertex(uint32_t index, uint32_t vertex) const;
 public:
     Animation();
     Animation(fs::path animFile);
@@ -39,7 +46,6 @@ public:
     float getElapsed() const;
     float getDuration() const;
     uint32_t getNumFrames() const;
-    const Keyframe& getKeyframe(uint32_t index) const;
 
     math::Vec3 vertexDisplacement(uint32_t index) const;
 };

@@ -9,7 +9,8 @@ Animation::Animation() {
 }
 
 Animation::Animation(fs::path animFile) {
-    elapsedDuration = 0;
+    elapsedTotalDuration = 0.0f;
+    elapsedKeyframeDuration = 0.0f;
     totalDuration = 0;
     keyframes = std::vector<Keyframe>();
     vat = nullptr;
@@ -71,7 +72,7 @@ Animation::Animation(fs::path animFile) {
     for(int i = 0; i < keyframes.size(); i++) {
         totalDuration += keyframes[i].time;
     }
-    activeKeyframe = updateActiveKeyframe();
+    updateActiveKeyframe();
 }
 
 void Animation::resizeKeyframes(std::size_t index, Keyframe initialization) {
@@ -80,54 +81,86 @@ void Animation::resizeKeyframes(std::size_t index, Keyframe initialization) {
     }
 }
 
-uint32_t Animation::updateActiveKeyframe() {
+void Animation::updateActiveKeyframe() {
     if (keyframes.empty() || totalDuration <= 0.0f) {
-        return 0;
+        elapsedTotalDuration = 0.0f;
+        elapsedKeyframeDuration = 0.0f;
+        activeKeyframeIndex = 0;
+        currentKeyframe = Keyframe{0.0f, Keyframe::Tween::blank};
+        nextKeyframe = currentKeyframe;
+        return;
     }
 
-    float remaining = std::fmod(elapsedDuration, totalDuration);
-    if (remaining < 0.0f) {
-        remaining += totalDuration;
+    elapsedTotalDuration = std::fmod(elapsedTotalDuration, totalDuration);
+    if (elapsedTotalDuration < 0.0f) {
+        elapsedTotalDuration += totalDuration;
     }
 
+    float remaining = elapsedTotalDuration;
+    std::size_t selectedIndex = keyframes.size() - 1;
+    elapsedKeyframeDuration = keyframes.back().time;
     for (std::size_t i = 0; i < keyframes.size(); ++i) {
-        if (remaining < keyframes[i].time) {
-            return static_cast<uint32_t>(i);
+        const float duration = keyframes[i].time;
+        if (remaining < duration) {
+            selectedIndex = i;
+            elapsedKeyframeDuration = remaining;
+            break;
         }
-        remaining -= keyframes[i].time;
+        remaining -= duration;
     }
 
-    return static_cast<uint32_t>(keyframes.size() - 1);
+    activeKeyframeIndex = static_cast<uint32_t>(selectedIndex);
+    currentKeyframe = keyframes[selectedIndex];
+    nextKeyframe = keyframes[(selectedIndex + 1) % keyframes.size()];
 }
 
 
 
 void Animation::setElapsed(float set) {
-    elapsedDuration = set;
-    activeKeyframe = updateActiveKeyframe();
+    elapsedTotalDuration = set;
+    updateActiveKeyframe();
 }
 
 void Animation::addElapsed(float delta) {
-    if (totalDuration <= 0.0f) {
-        elapsedDuration = 0.0f;
-        activeKeyframe = 0;
-        return;
-    }
-
-    elapsedDuration = std::fmod(elapsedDuration + delta, totalDuration);
-    if (elapsedDuration < 0.0f) {
-        elapsedDuration += totalDuration;
-    }
-    activeKeyframe = updateActiveKeyframe();
+    elapsedTotalDuration += delta;
+    updateActiveKeyframe();
 }
 
-float Animation::getElapsed() const {return elapsedDuration; }
+float Animation::getElapsed() const {return elapsedTotalDuration; }
 float Animation::getDuration() const {return totalDuration; }
 uint32_t Animation::getNumFrames() const {return keyframes.size(); }
-const Keyframe& Animation::getKeyframe(uint32_t index) const {return keyframes[index % getNumFrames()]; }
 
-math::Vec3 Animation::vertexDisplacement(uint32_t index) const {
-    
+
+const Keyframe& Animation::sampleKeyframe(uint32_t index) const {return keyframes[index % getNumFrames()]; }
+
+
+
+math::Vec3 Animation::sampleVertex(uint32_t index, uint32_t vertex) const {
+    math::Vec3 coordinate; 
+    coordinate.x = vat->get(vertex, index + 0);
+    coordinate.y = vat->get(vertex, index + 1);
+    coordinate.z = vat->get(vertex, index + 2);
+
+    return coordinate;
+}
+
+math::Vec3 Animation::vertexDisplacement(uint32_t vertex) const {
+    math::Vec3 current = sampleVertex(activeKeyframeIndex, vertex);
+    math::Vec3 next = sampleVertex(activeKeyframeIndex + 1, vertex);
+    math::Vec3 between = {0,0,0};
+    Keyframe::Tween interpolation = currentKeyframe.interpolation;
+
+    switch (interpolation) {
+        default:
+        case Keyframe::Tween::blank:
+            break;
+        case Keyframe::Tween::linear:
+            float percent = elapsedKeyframeDuration / currentKeyframe.time;
+            between = (current * percent) + (next * (1 - percent));
+            break;
+    }
+
+    return between;
 }
 
 };
