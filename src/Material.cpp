@@ -1,6 +1,8 @@
 #include "Material.hpp"
+#include <bit>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <utility>
 
 constexpr float INV_255 = 1.0f / 255.0f;
@@ -95,7 +97,7 @@ Colour::operator float() const {
         (uint32_t(b) << 8)  |
         uint32_t(a);
 
-    return (float) bits;
+    return std::bit_cast<float>(bits);
 }
 
 Colour::operator math::Vec3() const {

@@ -127,6 +127,18 @@ Renderer::RenderScene Renderer::transformScene(const Camera& camera, const geome
             pool->wait();
         }
 
+        if (model.animation) {
+            const math::Transform& modelTransform = model.transform;
+            const math::Transform& cameraTransform = camera.getTransform();
+
+            for (uint32_t cornerIndex = 0; cornerIndex < vertexCount; ++cornerIndex) {
+                const geometry::Vertex& vertex = mesh.getVertex(cornerIndex);
+                const uint32_t positionIndex = mesh.getPositionIndex(cornerIndex);
+                const math::Vec3 localPosition = *vertex.position + model.animation->vertexDisplacement(positionIndex);
+                vertices.positions[cornerIndex] = cameraTransform.applyInverseRotation(modelTransform.applyPosition(localPosition) - cameraTransform.getPosition());
+            }
+        }
+
         for (uint32_t face = 0; face < mesh.getNumFaces(); ++face) {
             const geometry::Triangle source = mesh.getTri(face);
             const uint32_t i0 = mesh.getIndice(face * 3);

@@ -1,6 +1,10 @@
 #include "Animation.hpp"
 #include <cmath>
 #include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include <utility>
+#include <vector>
 
 namespace hybriddisplay::graphics {
 
@@ -16,9 +20,15 @@ Animation::Animation(fs::path animFile) {
     vat = nullptr;
     Keyframe::Tween defaultInterpolation = Keyframe::Tween::constant;
     float defaultDuration = 0.5f;
+    std::vector<std::pair<std::size_t, Keyframe::Tween>> frameInterpolations;
+    std::vector<std::pair<std::size_t, float>> frameDurations;
 
     std::string line;
     std::ifstream animStream(animFile);
+    if (!animStream.is_open()) {
+        throw std::runtime_error("Failed to open animation file: " + animFile.string());
+    }
+
     while (std::getline(animStream, line)) {
         std::istringstream iss(line);
         std::string prefix;
@@ -28,20 +38,28 @@ Animation::Animation(fs::path animFile) {
             std::string path = "";
             iss >> path;
             vat = Image<Colour>::load(animFile.parent_path() / fs::path(path));
-            resizeKeyframes(vat->size.height, Keyframe{defaultDuration, defaultInterpolation});
+            if (vat->size.height % 3 != 0) {
+                throw std::runtime_error("Animation VAT height must contain three rows per frame: " + path);
+            }
+            const std::size_t frameCount = vat->size.height / 3;
+            if (frameCount == 0) {
+                throw std::runtime_error("Animation VAT has no frames: " + path);
+            }
 
         } else if (prefix == "ki") {
             uint32_t index = 0;
             std::string type = "";
             iss >> index >> type;
 
-            Keyframe::Tween interpolation;
+            Keyframe::Tween interpolation = defaultInterpolation;
             if (type == "constant") {
                 interpolation = Keyframe::Tween::constant;
             } else if(type == "lin") {
                 interpolation = Keyframe::Tween::linear;
             } else if (type == "quad") {
                 interpolation = Keyframe::Tween::quadratic;
+            } else {
+                throw std::runtime_error("Unknown animation interpolation: " + type);
             }
 
             if(index == 0) {
@@ -49,9 +67,7 @@ Animation::Animation(fs::path animFile) {
                 continue;
             }
 
-            resizeKeyframes(index, Keyframe{defaultDuration, defaultInterpolation});
-            
-            keyframes[index].interpolation = interpolation;
+            frameInterpolations.emplace_back(index - 1, interpolation);
 
         } else if (prefix == "kd") {
             uint32_t index = 0;
@@ -63,22 +79,33 @@ Animation::Animation(fs::path animFile) {
                 continue;
             }
 
-            resizeKeyframes(index, Keyframe{defaultDuration, defaultInterpolation});
-
-            keyframes[index].time = duration;
+            frameDurations.emplace_back(index - 1, duration);
         }
     }
 
-    for(int i = 0; i < keyframes.size(); i++) {
-        totalDuration += keyframes[i].time;
+    if (!vat) {
+        throw std::runtime_error("Animation file has no VAT image: " + animFile.string());
+    }
+
+    const std::size_t frameCount = vat->size.height / 3;
+    keyframes.assign(frameCount, Keyframe{defaultDuration, defaultInterpolation});
+    for (const auto& frameInterpolation : frameInterpolations) {
+        if (frameInterpolation.first >= frameCount) {
+            throw std::runtime_error("Animation defines more keyframes than its VAT contains: " + animFile.string());
+        }
+        keyframes[frameInterpolation.first].interpolation = frameInterpolation.second;
+    }
+    for (const auto& frameDuration : frameDurations) {
+        if (frameDuration.first >= frameCount) {
+            throw std::runtime_error("Animation defines more keyframes than its VAT contains: " + animFile.string());
+        }
+        keyframes[frameDuration.first].time = frameDuration.second;
+    }
+
+    for (const Keyframe& keyframe : keyframes) {
+        totalDuration += keyframe.time;
     }
     updateActiveKeyframe();
-}
-
-void Animation::resizeKeyframes(std::size_t index, Keyframe initialization) {
-    if(index >= keyframes.size()) {
-        keyframes.resize(index + 1, initialization);
-    }
 }
 
 void Animation::updateActiveKeyframe() {
@@ -134,17 +161,27 @@ const Keyframe& Animation::sampleKeyframe(uint32_t index) const {return keyframe
 
 
 math::Vec3 Animation::sampleVertex(uint32_t index, uint32_t vertex) const {
+    const std::size_t row = static_cast<std::size_t>(index) * 3;
+    if (!vat || vertex >= vat->size.width || row + 2 >= vat->size.height) {
+        throw std::out_of_range("Animation VAT sample is outside the image bounds");
+    }
+
     math::Vec3 coordinate; 
-    coordinate.x = vat->get(vertex, index + 0);
-    coordinate.y = vat->get(vertex, index + 1);
-    coordinate.z = vat->get(vertex, index + 2);
+    coordinate.x = vat->get(vertex, static_cast<uint32_t>(row));
+    coordinate.y = vat->get(vertex, static_cast<uint32_t>(row + 1));
+    coordinate.z = vat->get(vertex, static_cast<uint32_t>(row + 2));
 
     return coordinate;
 }
 
 math::Vec3 Animation::vertexDisplacement(uint32_t vertex) const {
+    if (keyframes.empty()) {
+        throw std::logic_error("Animation has no keyframes");
+    }
+
     math::Vec3 current = sampleVertex(activeKeyframeIndex, vertex);
-    math::Vec3 next = sampleVertex(activeKeyframeIndex + 1, vertex);
+    const uint32_t nextFrameIndex = (activeKeyframeIndex + 1) % getNumFrames();
+    math::Vec3 next = sampleVertex(nextFrameIndex, vertex);
     math::Vec3 between = {0,0,0};
     Keyframe::Tween interpolation = currentKeyframe.interpolation;
 
@@ -154,7 +191,7 @@ math::Vec3 Animation::vertexDisplacement(uint32_t vertex) const {
             break;
         case Keyframe::Tween::linear:
             float percent = elapsedKeyframeDuration / currentKeyframe.time;
-            between = (current * percent) + (next * (1 - percent));
+            between = (current * (1 - percent)) + (next * percent);
             break;
     }
 

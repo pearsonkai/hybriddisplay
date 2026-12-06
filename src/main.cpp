@@ -5,6 +5,7 @@
 #include <cmath>
 #include <conio.h>
 #include "Renderer.hpp"
+#include "Animation.hpp"
 
 
 
@@ -52,8 +53,15 @@ int main() {
     graphics::Image<graphics::Colour> skybox = graphics::Image<graphics::Colour>(fs::path("skybox.png"));
 
     geometry::World mainWorld = geometry::World();
+    geometry::World fpvWorld = geometry::World();
+    rendering::Camera fpvCamera = rendering::Camera(90.0f, 0.01f, 10.0f, 16.0f / 9.0f);
+    fpvCamera.goTo(math::Vec3(0.0f, 0.0f, 1.0f));
+    fpvCamera.pointTowards(math::Vec3(0.0f, 0.0f, 0.0f));
     
-    geometry::Model& myModel = mainWorld.addModel(geometry::Mesh::load(fs::path("de_dust2-cs-map/de_dust2.obj")),math::Transform(math::Vec3(0,-2,-1),math::Vec3(0,0,0),math::Vec3(0.005,0.005,0.005)));
+    geometry::Model& cube = fpvWorld.addModel(geometry::Mesh::load(fs::path("model1/model1.obj")),math::Transform(math::Vec3(0.75f,-0.47,1),math::Vec3(0,0.0f,0),math::Vec3(0.1,0.1,0.1)));
+    cube.transform.rotateYaw(90);
+    cube.animation = graphics::Animation("model1/animation_03_magazineAction/animation.hdanim");
+    geometry::Model& myModel = mainWorld.addModel(geometry::Mesh::load(fs::path("de_dust2-cs-map/de_dust2.obj")),math::Transform(math::Vec3(0,-2,-1),math::Vec3(),math::Vec3(0.005,0.005,0.005)));
     myModel.transform.rotatePitch(270);
     myModel.transform.rotateYaw(125);
 
@@ -156,6 +164,8 @@ int main() {
         const float deltaSeconds = static_cast<float>(currentFrameCounter - previousFrameCounter) /
             static_cast<float>(performanceFrequency);
         previousFrameCounter = currentFrameCounter;
+        mainWorld.updateAnimations(deltaSeconds);
+        fpvWorld.updateAnimations(deltaSeconds);
 
         Sint16 raw_x = 0;
         Sint16 raw_y = 0;
@@ -191,6 +201,7 @@ int main() {
             zoomAmount = 1.0f;
         }
         camera.setFov(90.0f - 80.0f * zoomAmount);
+        fpvCamera.setFov(90.0f - 80.0f * zoomAmount);
     
         if(keys[SDL_SCANCODE_W]) {
             camera.moveForward(speed * deltaSeconds);
@@ -234,6 +245,8 @@ int main() {
         renderer.skybox(viewports, camera, skybox);
 
         renderer.rasterize(viewports, camera, mainWorld);
+        screen.clearZBuffer();
+        renderer.rasterize(viewports, fpvCamera, fpvWorld);
         
         /*
         for(display::Viewport& viewport : viewports) {

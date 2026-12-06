@@ -31,7 +31,6 @@ private:
     Keyframe currentKeyframe{0.0f, Keyframe::Tween::blank};
     Keyframe nextKeyframe{0.0f, Keyframe::Tween::blank};
 
-    void resizeKeyframes(std::size_t index, Keyframe initialization);
     void updateActiveKeyframe();
     
     const Keyframe& sampleKeyframe(uint32_t index) const;

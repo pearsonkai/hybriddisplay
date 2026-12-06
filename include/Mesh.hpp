@@ -50,6 +50,8 @@ public:
     
     uint32_t getNumFaces() const;
     uint32_t getNumVertices() const;
+    uint32_t getNumPositions() const;
+    uint32_t getPositionIndex(uint32_t cornerIndex) const;
 
     uint32_t getIndice(uint32_t) const;
     Triangle getTri(uint32_t index) const;

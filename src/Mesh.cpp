@@ -96,7 +96,7 @@ Mesh::Mesh(fs::path obj, bool interpolateNormals) {
         } else if (prefix == "vatlib") {
             std::string animation;
             iss >> animation;
-            animations.emplace_back(graphics::Animation(fs::path(animation)));
+            animations.emplace_back(graphics::Animation(obj.parent_path() / fs::path(animation)));
         } else if (prefix == "usemtl") {
             iss >> currentMaterialName;
         } else if (prefix == "f") {
@@ -329,6 +329,11 @@ void Mesh::interpolateNormals(std::vector<std::array<uint32_t, 3>>& vertices) {
 
 uint32_t Mesh::getNumFaces() const { return static_cast<uint32_t>(triangles.size()); }
 uint32_t Mesh::getNumVertices() const { return static_cast<uint32_t>(triangles.size() * 3); }
+uint32_t Mesh::getNumPositions() const { return static_cast<uint32_t>(positions.size()); }
+uint32_t Mesh::getPositionIndex(uint32_t cornerIndex) const {
+    return static_cast<uint32_t>(getVertex(cornerIndex).position - positions.data());
+}
+
 
 const Vertex& Mesh::getVertex(uint32_t index) const {
     switch (index % 3) {
