@@ -7,10 +7,10 @@ namespace hybriddisplay::graphics {
 
 struct Keyframe { 
     enum Tween {
-        blank = 0,
-        constant = 1,
-        linear = 2,
-        quadratic = 3,
+        blank = -1,
+        constant = 0,
+        linear = 1,
+        quadratic = 2,
     };
     float time;
     Tween interpolation;

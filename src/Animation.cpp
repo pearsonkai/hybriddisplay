@@ -185,14 +185,9 @@ math::Vec3 Animation::vertexDisplacement(uint32_t vertex) const {
     math::Vec3 between = {0,0,0};
     Keyframe::Tween interpolation = currentKeyframe.interpolation;
 
-    switch (interpolation) {
-        default:
-        case Keyframe::Tween::blank:
-            break;
-        case Keyframe::Tween::linear:
-            float percent = elapsedKeyframeDuration / currentKeyframe.time;
-            between = (current * (1 - percent)) + (next * percent);
-            break;
+    if(interpolation != Keyframe::Tween::blank) {
+        float percent = pow(elapsedKeyframeDuration / currentKeyframe.time, interpolation);
+        between = (current * (1 - percent)) + (next * percent);
     }
 
     return between;
